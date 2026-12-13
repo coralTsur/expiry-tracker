@@ -2,6 +2,7 @@ package com.coral.expirytracker;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.containsStringIgnoringCase;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -77,7 +78,7 @@ class CorsConfigTest {
 
 	@Test
 	void get_fromFrontendOrigin_returnsAllowOriginHeader() throws Exception {
-		when(service.findAll()).thenReturn(List.of());
+		when(service.findAll(null, null)).thenReturn(List.of());
 
 		mockMvc.perform(get("/api/items")
 						.header(HttpHeaders.ORIGIN, FRONTEND_ORIGIN))
@@ -103,12 +104,12 @@ class CorsConfigTest {
 				.andExpect(content().string("Invalid CORS request"))
 				.andExpect(header().doesNotExist(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN));
 
-		verify(service, never()).findAll();
+		verify(service, never()).findAll(any(), any());
 	}
 
 	@Test
 	void get_withoutOriginHeader_isNotAffectedByCors() throws Exception {
-		when(service.findAll()).thenReturn(List.of());
+		when(service.findAll(null, null)).thenReturn(List.of());
 
 		mockMvc.perform(get("/api/items"))
 				.andExpect(status().isOk())

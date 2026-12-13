@@ -7,10 +7,13 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.boot.jpa.test.autoconfigure.TestEntityManager;
@@ -45,7 +48,7 @@ class ItemServiceTest {
 		redeemedItem.setRedeemed(true);
 		repository.save(redeemedItem);
 
-		assertThat(service.findAll())
+		assertThat(service.findAll(null, null))
 				.extracting(ItemResponse::name)
 				.containsExactlyInAnyOrder("Active", "Expired", "Redeemed");
 	}
@@ -56,9 +59,162 @@ class ItemServiceTest {
 		repository.save(item("Expired", TODAY.minusDays(5)));
 		repository.save(item("In 400 days", TODAY.plusDays(400)));
 
-		assertThat(service.findAll())
+		assertThat(service.findAll(null, null))
 				.extracting(ItemResponse::name)
 				.containsExactly("Expired", "In 20 days", "In 400 days");
+	}
+
+	// ---- findAll filters ----
+
+	// spec section 8, GET /api/items: category filter. A category with no items gives an empty list.
+	@Test
+	void findAll_category_returnsOnlyItemsOfThatCategory() {
+		repository.save(new Item(Category.GIFT_CARD, "Gift", TODAY.plusDays(5), false));
+		repository.save(new Item(Category.INSURANCE, "Insurance", TODAY.plusDays(6), false));
+
+		assertThat(service.findAll("GIFT_CARD", null)).extracting(ItemResponse::name).containsExactly("Gift");
+	}
+
+	@Test
+	void findAll_category_keepsRedeemedAndExpiredItemsOfThatCategory() {
+		repository.save(new Item(Category.GIFT_CARD, "Expired", TODAY.minusDays(1), false));
+		Item redeemed = new Item(Category.GIFT_CARD, "Redeemed", TODAY.plusDays(10), false);
+		redeemed.setRedeemed(true);
+		repository.save(redeemed);
+
+		assertThat(service.findAll("GIFT_CARD", null)).extracting(ItemResponse::name)
+				.containsExactly("Expired", "Redeemed");
+	}
+
+	@Test
+	void findAll_categoryWithNoItems_returnsEmptyList() {
+		repository.save(new Item(Category.GIFT_CARD, "Gift", TODAY.plusDays(5), false));
+
+		assertThat(service.findAll("RENT", null)).isEmpty();
+	}
+
+	// spec section 5: activeOnly hides "redeemed" and "expired". An item that expires today stays.
+	@Test
+	void findAll_activeOnly_excludesRedeemedItems() {
+		Item redeemed = new Item(Category.GIFT_CARD, "Redeemed", TODAY.plusDays(10), false);
+		redeemed.setRedeemed(true);
+		repository.save(redeemed);
+		repository.save(item("Active", TODAY.plusDays(10)));
+
+		assertThat(service.findAll(null, "true")).extracting(ItemResponse::name).containsExactly("Active");
+	}
+
+	@Test
+	void findAll_activeOnly_excludesItemExpiredYesterday() {
+		repository.save(item("Yesterday", TODAY.minusDays(1)));
+		repository.save(item("Tomorrow", TODAY.plusDays(1)));
+
+		assertThat(service.findAll(null, "true")).extracting(ItemResponse::name).containsExactly("Tomorrow");
+	}
+
+	@Test
+	void findAll_activeOnly_keepsItemExpiringToday() {
+		repository.save(item("Today", TODAY));
+
+		assertThat(service.findAll(null, "true")).extracting(ItemResponse::name).containsExactly("Today");
+	}
+
+	@Test
+	void findAll_activeOnly_keepsItemsExpiringIn30And31Days() {
+		repository.save(item("In 30 days", TODAY.plusDays(30)));
+		repository.save(item("In 31 days", TODAY.plusDays(31)));
+
+		assertThat(service.findAll(null, "true")).extracting(ItemResponse::name)
+				.containsExactly("In 30 days", "In 31 days");
+	}
+
+	@Test
+	void findAll_activeOnly_excludesItemThatIsRedeemedAndExpired() {
+		Item both = item("Both", TODAY.minusDays(3));
+		both.setRedeemed(true);
+		repository.save(both);
+
+		assertThat(service.findAll(null, "true")).isEmpty();
+	}
+
+	@Test
+	void findAll_activeOnlyFalse_returnsTheSameAsNoFilter() {
+		repository.save(item("Expired", TODAY.minusDays(5)));
+		Item redeemed = item("Redeemed", TODAY.plusDays(10));
+		redeemed.setRedeemed(true);
+		repository.save(redeemed);
+		repository.save(item("Active", TODAY.plusDays(20)));
+
+		assertThat(service.findAll(null, "false")).isEqualTo(service.findAll(null, null));
+		assertThat(service.findAll(null, "false")).hasSize(3);
+	}
+
+	@Test
+	void findAll_categoryAndActiveOnly_combineAndSortByExpirationDate() {
+		repository.save(new Item(Category.INSURANCE, "Later", TODAY.plusDays(50), false));
+		repository.save(new Item(Category.INSURANCE, "Sooner", TODAY.plusDays(5), false));
+		repository.save(new Item(Category.INSURANCE, "Expired", TODAY.minusDays(5), false));
+		repository.save(new Item(Category.GIFT_CARD, "Other category", TODAY.plusDays(7), false));
+
+		assertThat(service.findAll("INSURANCE", "true")).extracting(ItemResponse::name)
+				.containsExactly("Sooner", "Later");
+	}
+
+	@Test
+	void findAll_activeOnly_usesTheInjectedClock() {
+		repository.save(item("Item", TODAY.plusDays(5)));
+		ItemService laterService = new ItemService(repository, clockAt(TODAY.plusDays(6)));
+
+		assertThat(service.findAll(null, "true")).hasSize(1);
+		assertThat(laterService.findAll(null, "true")).isEmpty();
+	}
+
+	// spec section 8, errors: only the five exact names are valid. Repeated parameters arrive as "A,B".
+	@ParameterizedTest
+	@ValueSource(strings = { "FOOD", "gift_card", "", " GIFT_CARD", "GIFT_CARD ", "GIFT_CARD,RENT" })
+	void findAll_invalidCategory_throwsInvalidFilterException(String category) {
+		assertThatThrownBy(() -> service.findAll(category, null))
+				.isInstanceOf(InvalidFilterException.class)
+				.hasMessage("הקטגוריה שנבחרה אינה חוקית");
+	}
+
+	// spec section 8, errors: only the exact lowercase "true" and "false" are valid.
+	@ParameterizedTest
+	@ValueSource(strings = { "maybe", "1", "TRUE", "False", "", " true", "true,false" })
+	void findAll_invalidActiveOnly_throwsInvalidFilterException(String activeOnly) {
+		assertThatThrownBy(() -> service.findAll(null, activeOnly))
+				.isInstanceOf(InvalidFilterException.class)
+				.hasMessage("הערך של activeOnly חייב להיות true או false");
+	}
+
+	// spec section 8, errors: when both are invalid, the category message wins.
+	@Test
+	void findAll_bothInvalid_returnsTheCategoryMessage() {
+		assertThatThrownBy(() -> service.findAll("FOOD", "maybe"))
+				.isInstanceOf(InvalidFilterException.class)
+				.hasMessage("הקטגוריה שנבחרה אינה חוקית");
+	}
+
+	// spec section 8, errors: the message never repeats the value that was sent.
+	@Test
+	void findAll_invalidValue_messageDoesNotContainTheSentValue() {
+		assertThatThrownBy(() -> service.findAll("SECRET_CATEGORY", null))
+				.hasMessageNotContaining("SECRET_CATEGORY");
+		assertThatThrownBy(() -> service.findAll(null, "SECRET_FLAG"))
+				.hasMessageNotContaining("SECRET_FLAG");
+	}
+
+	// AC-11d: an invalid value changes nothing, and the next call without parameters returns the same list.
+	@Test
+	void findAll_invalidValue_doesNotChangeStoredItems() {
+		repository.save(item("Active", TODAY.plusDays(5)));
+		repository.save(item("Expired", TODAY.minusDays(5)));
+		List<ItemResponse> before = service.findAll(null, null);
+
+		assertThatThrownBy(() -> service.findAll("FOOD", "maybe")).isInstanceOf(InvalidFilterException.class);
+
+		assertThat(repository.count()).isEqualTo(2);
+		assertThat(service.findAll(null, null)).isEqualTo(before);
 	}
 
 	@Test
@@ -816,13 +972,13 @@ class ItemServiceTest {
 	@Test
 	void delete_itemNoLongerAppearsInFindAll() {
 		Item stored = repository.save(storedItem(TODAY.plusDays(60), false, 30));
-		assertThat(service.findAll()).extracting(ItemResponse::id).containsExactly(stored.getId());
+		assertThat(service.findAll(null, null)).extracting(ItemResponse::id).containsExactly(stored.getId());
 
 		service.delete(stored.getId());
 		entityManager.flush();
 		entityManager.clear();
 
-		assertThat(service.findAll()).isEmpty();
+		assertThat(service.findAll(null, null)).isEmpty();
 	}
 
 	@Test

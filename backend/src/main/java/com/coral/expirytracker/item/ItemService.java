@@ -30,6 +30,10 @@ public class ItemService {
 	private static final String CURRENT_AMOUNT_ABOVE_AMOUNT = "הסכום העדכני לא יכול להיות גדול מהסכום המקורי";
 	private static final String LAST_FOUR_DIGITS_INVALID = "יש להזין בדיוק 4 ספרות";
 
+	// spec section 8, errors: the messages of an invalid filter value. They never repeat the value that was sent.
+	private static final String CATEGORY_INVALID = "הקטגוריה שנבחרה אינה חוקית";
+	private static final String ACTIVE_ONLY_INVALID = "הערך של activeOnly חייב להיות true או false";
+
 	private final ItemRepository repository;
 	private final Clock clock;
 
@@ -38,10 +42,18 @@ public class ItemService {
 		this.clock = clock;
 	}
 
-	public List<ItemResponse> findAll() {
-		// spec section 5: the full list includes expired and redeemed items, so there is no filter.
+	public List<ItemResponse> findAll(String category, String activeOnly) {
+		// spec section 8: the values are checked before any query. The category is checked first,
+		// so when both are invalid the category message is the one returned.
+		Category categoryFilter = parseCategory(category);
+		boolean activeOnlyFilter = parseActiveOnly(activeOnly);
+
+		// spec section 5: with no filter the full list includes expired and redeemed items.
+		// The "redeemed or expired" rule is not repeated here. It lives only in ItemSpecifications.
+		LocalDate today = LocalDate.now(clock);
 		// spec section 8: sorted by expirationDate, nearest to furthest.
-		return toResponses(repository.findAll(Sort.by(Sort.Direction.ASC, "expirationDate")));
+		return toResponses(repository.findAll(ItemSpecifications.matching(categoryFilter, activeOnlyFilter, today),
+				Sort.by(Sort.Direction.ASC, "expirationDate")));
 	}
 
 	public ItemResponse findById(Long id) {
@@ -116,6 +128,31 @@ public class ItemService {
 
 	// spec sections 3 and 8: daysBeforeReminder that was not sent gets 30, also when the reminder is off.
 	// The default is applied before validation, so the rules check the value that will be saved.
+	// spec section 8, GET /api/items: null means the parameter was not sent. Anything else must be exactly one of the
+	// five Category names. valueOf is case-sensitive and does not trim, so "", "gift_card", " RENT" and "A,B" all fail.
+	private static Category parseCategory(String value) {
+		if (value == null) {
+			return null;
+		}
+		try {
+			return Category.valueOf(value);
+		} catch (IllegalArgumentException e) {
+			throw new InvalidFilterException(CATEGORY_INVALID);
+		}
+	}
+
+	// spec section 8, GET /api/items: not sent or "false" means no filter, "true" means active only.
+	// Only the exact lowercase values are valid.
+	private static boolean parseActiveOnly(String value) {
+		if (value == null || value.equals("false")) {
+			return false;
+		}
+		if (value.equals("true")) {
+			return true;
+		}
+		throw new InvalidFilterException(ACTIVE_ONLY_INVALID);
+	}
+
 	private static int daysBeforeReminderOrDefault(ItemRequest request) {
 		return request.daysBeforeReminder() != null ? request.daysBeforeReminder() : DEFAULT_DAYS_BEFORE_REMINDER;
 	}

@@ -26,3 +26,11 @@ export function getItemStatus(item, today = todayString()) {
   if (daysLeft <= EXPIRING_SOON_DAYS) return 'EXPIRING_SOON';
   return 'VALID';
 }
+
+// The one client-side definition of "redeemed or expired" (spec section 5). The server has the same rule
+// in ItemSpecifications (the activeOnly filter); change both together.
+// An item that expires today is not expired, so it is not hidden.
+export function isRedeemedOrExpired(item, today = todayString()) {
+  const status = getItemStatus(item, today);
+  return status === 'REDEEMED' || status === 'EXPIRED';
+}
