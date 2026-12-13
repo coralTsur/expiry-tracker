@@ -27,6 +27,15 @@ public class ApiExceptionHandler {
 		return ResponseEntity.status(status).body(body);
 	}
 
+	// spec section 8, errors: an invalid category or activeOnly in GET /api/items is a 400 without fieldErrors.
+	// The message comes from the service and never repeats the value that was sent.
+	@ExceptionHandler(InvalidFilterException.class)
+	public ResponseEntity<ErrorResponse> handleInvalidFilter(InvalidFilterException exception) {
+		HttpStatus status = HttpStatus.BAD_REQUEST;
+		ErrorResponse body = new ErrorResponse(status.value(), status.getReasonPhrase(), exception.getMessage(), null);
+		return ResponseEntity.status(status).body(body);
+	}
+
 	// spec section 8, errors: a body that cannot be read (broken JSON, a category not in the list, another date format)
 	// is a 400 without fieldErrors. Jackson fails before the controller method runs, so the service is never called.
 	@ExceptionHandler(HttpMessageNotReadableException.class)

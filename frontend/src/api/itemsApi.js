@@ -49,8 +49,19 @@ async function request(path, options) {
   return response.json();
 }
 
-export function fetchItems() {
-  return request('/api/items');
+// category: one category name, or null for all categories.
+// activeOnly: true hides redeemed and expired items. false sends no parameter, which the server treats the same
+// as activeOnly=false (spec section 8). URLSearchParams encodes the values.
+export function fetchItems({ category = null, activeOnly = false } = {}) {
+  const params = new URLSearchParams();
+  if (category !== null) {
+    params.set('category', category);
+  }
+  if (activeOnly) {
+    params.set('activeOnly', 'true');
+  }
+  const query = params.toString();
+  return request(query ? `/api/items?${query}` : '/api/items');
 }
 
 // The server filters and sorts this list (spec sections 5 and 8), so the client shows it as is.

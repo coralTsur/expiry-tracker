@@ -44,7 +44,7 @@ class ItemControllerTest {
 
 	@Test
 	void getAll_returns200AndItemsInServiceOrder() throws Exception {
-		when(service.findAll()).thenReturn(List.of(
+		when(service.findAll(null, null)).thenReturn(List.of(
 				minimalItem(2L, "First", LocalDate.of(2026, 11, 1)),
 				minimalItem(1L, "Second", LocalDate.of(2026, 12, 1))));
 
@@ -60,12 +60,95 @@ class ItemControllerTest {
 
 	@Test
 	void getAll_returnsEmptyArray_whenNoItems() throws Exception {
-		when(service.findAll()).thenReturn(List.of());
+		when(service.findAll(null, null)).thenReturn(List.of());
 
 		mockMvc.perform(get("/api/items"))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$").isArray())
 				.andExpect(jsonPath("$").isEmpty());
+	}
+
+	@Test
+	void getAll_withNoParameters_passesNullsToService() throws Exception {
+		when(service.findAll(null, null)).thenReturn(List.of());
+
+		mockMvc.perform(get("/api/items")).andExpect(status().isOk());
+
+		verify(service).findAll(null, null);
+	}
+
+	@Test
+	void getAll_withCategoryAndActiveOnly_passesRawValuesToService() throws Exception {
+		when(service.findAll("GIFT_CARD", "true")).thenReturn(List.of(
+				minimalItem(1L, "Gift", LocalDate.of(2026, 12, 1))));
+
+		mockMvc.perform(get("/api/items").param("category", "GIFT_CARD").param("activeOnly", "true"))
+				.andExpect(status().isOk())
+				.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+				.andExpect(jsonPath("$.length()").value(1))
+				.andExpect(jsonPath("$[0].name").value("Gift"));
+
+		verify(service).findAll("GIFT_CARD", "true");
+	}
+
+	@Test
+	void getAll_validFilterWithNoMatches_returns200AndEmptyArray() throws Exception {
+		when(service.findAll("RENT", null)).thenReturn(List.of());
+
+		mockMvc.perform(get("/api/items").param("category", "RENT"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$").isArray())
+				.andExpect(jsonPath("$").isEmpty());
+	}
+
+	@Test
+	void getAll_emptyParameterValue_isPassedAsEmptyString() throws Exception {
+		when(service.findAll("", "")).thenThrow(new InvalidFilterException("x"));
+
+		mockMvc.perform(get("/api/items").param("category", "").param("activeOnly", ""))
+				.andExpect(status().isBadRequest());
+
+		verify(service).findAll("", "");
+	}
+
+	@Test
+	void getAll_invalidCategory_returns400WithoutFieldErrors() throws Exception {
+		when(service.findAll("FOOD", null)).thenThrow(new InvalidFilterException("הקטגוריה שנבחרה אינה חוקית"));
+
+		mockMvc.perform(get("/api/items").param("category", "FOOD"))
+				.andExpect(status().isBadRequest())
+				.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+				.andExpect(jsonPath("$.length()").value(3))
+				.andExpect(jsonPath("$.status").value(400))
+				.andExpect(jsonPath("$.error").value("Bad Request"))
+				.andExpect(jsonPath("$.message").value("הקטגוריה שנבחרה אינה חוקית"))
+				.andExpect(jsonPath("$.fieldErrors").doesNotExist());
+	}
+
+	@Test
+	void getAll_invalidActiveOnly_returns400WithoutFieldErrors() throws Exception {
+		when(service.findAll(null, "maybe"))
+				.thenThrow(new InvalidFilterException("הערך של activeOnly חייב להיות true או false"));
+
+		mockMvc.perform(get("/api/items").param("activeOnly", "maybe"))
+				.andExpect(status().isBadRequest())
+				.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+				.andExpect(jsonPath("$.length()").value(3))
+				.andExpect(jsonPath("$.status").value(400))
+				.andExpect(jsonPath("$.error").value("Bad Request"))
+				.andExpect(jsonPath("$.message").value("הערך של activeOnly חייב להיות true או false"))
+				.andExpect(jsonPath("$.fieldErrors").doesNotExist());
+	}
+
+	@Test
+	void getAll_repeatedCategory_isPassedToServiceJoinedWithComma() throws Exception {
+		when(service.findAll("GIFT_CARD,RENT", null)).thenThrow(new InvalidFilterException("הקטגוריה שנבחרה אינה חוקית"));
+
+		mockMvc.perform(get("/api/items?category=GIFT_CARD&category=RENT"))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.message").value("הקטגוריה שנבחרה אינה חוקית"));
+
+		verify(service).findAll("GIFT_CARD,RENT", null);
 	}
 
 	@Test
